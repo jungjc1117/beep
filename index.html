@@ -1,0 +1,964 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>지수 모니터링 & 사이드카/서킷브레이커 알람</title>
+    <style>
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif;
+        background-color: #121212;
+        color: #e0e0e0;
+        margin: 0;
+        padding: 15px;
+      }
+      h1 {
+        font-size: 1.3rem;
+        margin-bottom: 10px;
+        color: #ffffff;
+      }
+      .control-panel {
+        background: #1e1e1e;
+        padding: 15px;
+        border-radius: 10px;
+        margin-bottom: 15px;
+        border: 1px solid #333;
+      }
+      .btn {
+        width: 100%;
+        padding: 14px;
+        font-size: 1.05rem;
+        font-weight: bold;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        margin-bottom: 8px;
+      }
+      .btn-start {
+        background-color: #00c853;
+        color: #000;
+      }
+      .btn-stop {
+        background-color: #ff5252;
+        color: #fff;
+        display: none;
+      }
+      .btn-sub {
+        background-color: #333;
+        color: #ccc;
+        font-size: 0.9rem;
+        padding: 10px;
+      }
+
+      .grid-container {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 15px;
+      }
+      @media (min-width: 768px) {
+        .grid-container {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+      .chart-card {
+        background: #1e1e1e;
+        padding: 15px;
+        border-radius: 10px;
+        border: 1px solid #333;
+      }
+      .card-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 8px;
+      }
+      .index-title {
+        font-weight: bold;
+        font-size: 1.1rem;
+      }
+      .index-price {
+        font-size: 1.1rem;
+        font-weight: bold;
+      }
+      .ohlc-bar {
+        font-size: 0.78rem;
+        color: #aaa;
+        margin-bottom: 8px;
+        font-family: monospace;
+      }
+      .candle-canvas {
+        width: 100%;
+        height: 240px;
+        display: block;
+        background: #161616;
+        border-radius: 6px;
+      }
+      .up {
+        color: #ff5252;
+      }
+      .down {
+        color: #448aff;
+      }
+      .flat {
+        color: #aaa;
+      }
+
+      #log-box {
+        background: #000;
+        color: #0f0;
+        font-family: monospace;
+        font-size: 0.8rem;
+        height: 160px;
+        overflow-y: auto;
+        padding: 10px;
+        border-radius: 8px;
+        margin-top: 15px;
+        border: 1px solid #333;
+      }
+      .alert-banner {
+        display: none;
+        background: #d50000;
+        color: #fff;
+        padding: 15px;
+        border-radius: 8px;
+        font-weight: bold;
+        text-align: center;
+        margin-bottom: 15px;
+        animation: blink 1s infinite;
+      }
+      @keyframes blink {
+        50% {
+          opacity: 0.5;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>📈 지수 실시간 알람 모니터 (5분 캔들)</h1>
+
+    <div id="alert-banner" class="alert-banner"></div>
+
+    <div class="control-panel">
+      <button id="btn-start" class="btn btn-start" onclick="startMonitoring()">
+        ▶ 모니터링 시작 (오디오 활성화)
+      </button>
+      <button id="btn-stop" class="btn btn-stop" onclick="stopMonitoring()">
+        ■ 모니터링 중지
+      </button>
+      <button class="btn btn-sub" onclick="testAudio()">
+        🔊 알람음 테스트
+      </button>
+    </div>
+
+    <div class="grid-container">
+      <div class="chart-card">
+        <div class="card-header">
+          <span class="index-title">KOSPI (001)</span>
+          <span id="stat-001" class="index-price flat">- (0.00%)</span>
+        </div>
+        <div id="ohlc-001" class="ohlc-bar">시 - / 고 - / 저 - / 종 -</div>
+        <canvas id="chart-001" class="candle-canvas"></canvas>
+      </div>
+      <div class="chart-card">
+        <div class="card-header">
+          <span class="index-title">KOSDAQ (101)</span>
+          <span id="stat-101" class="index-price flat">- (0.00%)</span>
+        </div>
+        <div id="ohlc-101" class="ohlc-bar">시 - / 고 - / 저 - / 종 -</div>
+        <canvas id="chart-101" class="candle-canvas"></canvas>
+      </div>
+      <div class="chart-card">
+        <div class="card-header">
+          <span class="index-title">F-KOSPI200 (207)</span>
+          <span id="stat-207" class="index-price flat">- (0.00%)</span>
+        </div>
+        <div id="ohlc-207" class="ohlc-bar">시 - / 고 - / 저 - / 종 -</div>
+        <canvas id="chart-207" class="candle-canvas"></canvas>
+      </div>
+      <div class="chart-card">
+        <div class="card-header">
+          <span class="index-title">F-KOSDAQ150 (160)</span>
+          <span id="stat-160" class="index-price flat">- (0.00%)</span>
+        </div>
+        <div id="ohlc-160" class="ohlc-bar">시 - / 고 - / 저 - / 종 -</div>
+        <canvas id="chart-160" class="candle-canvas"></canvas>
+      </div>
+    </div>
+
+    <div id="log-box">시스템 대기 중...</div>
+
+    <script>
+      // ==========================================
+      // 1. 설정 (호스트, 4쌍의 앱키/시크릿키, 음원)
+      // ==========================================
+      const HOST = "https://mockapi.kiwoom.com"; // 모의투자 (실전 시 https://api.kiwoom.com)
+      const POLLING_INTERVAL_MS = 10000; // 10초 주기
+      const CONT_DELAY_MS = 2000; // 연속조회 간 2초 대기
+      const MAX_CONT_PAGES = 1; // 연속조회 최대 횟수
+      const MAX_VISIBLE_CANDLES = 120; // 차트 최대 표시 캔들 수
+
+      const API_CREDENTIALS = [
+        {
+          appkey: "hqOoWVrlLOEyJnU6eBgLLpoJu1trc1ybpumUh1BcZVQ",
+          secretkey: "bG9YRJUUJ4nHET6PjG8mUfJ92VSFp4rraZRfwFMv5_E",
+        },
+        {
+          appkey: "SHFjSghGFFMcXTIZ3zGWXWHD5vWmQeVzLfZNBhrkz6g",
+          secretkey: "8NLtoqQY4jBWUOIkxB-m8qsQpz4bTTUyKva_-4iIenc",
+        },
+        {
+          appkey: "lNpuUCkQm8Sn_je8vBBJB3m0F7xkl9gIFOLhvoNqZFg",
+          secretkey: "xR7FF_MhhaR1QRxQK6zjVEaEySF1-JxZZcjrwUsXJkI",
+        },
+        {
+          appkey: "9mwHnd_-SiTTLjr7y-tRwGT7Wre5ZAaMzAEg7dEpVT4",
+          secretkey: "UvkdjoU9UQzcAPbkQJ-0tKGbRAa5bwmoAPgL07I3GUU",
+        },
+      ];
+
+      const AUDIO_FILES = {
+        kospi_side_sell: "kospi_side_sell.mp3",
+        kospi_side_buy: "kospi_side_buy.mp3",
+        kosdaq_side_sell: "kosdaq_side_sell.mp3",
+        kosdaq_side_buy: "kosdaq_side_buy.mp3",
+        kospi_cb_sell: "kospi_cb_sell.mp3",
+        kospi_cb_buy: "kospi_cb_buy.mp3",
+        kosdaq_cb_sell: "kosdaq_cb_sell.mp3",
+        kosdaq_cb_buy: "kosdaq_cb_buy.mp3",
+      };
+
+      const TARGETS = [
+        { code: "001", mrktTp: "0", name: "KOSPI", keyIdx: 0 },
+        { code: "101", mrktTp: "1", name: "KOSDAQ", keyIdx: 1 },
+        { code: "207", mrktTp: "2", name: "F-KOSPI200", keyIdx: 2 },
+        { code: "160", mrktTp: "1", name: "F-KOSDAQ150", keyIdx: 3 },
+      ];
+
+      const audioObjects = {};
+      let tokens = [null, null, null, null];
+      let candleDataStore = {};
+      let prevCloseStore = {}; // ka20001에서 구한 전일종가 저장
+      let ka20005TimerId = null;
+      let ka10060TimerId = null;
+      let isFetching20005 = false;
+      let isFetching10060 = false;
+      let triggeredAlerts = new Set();
+
+      function sleep(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms));
+      }
+
+      function addLog(msg) {
+        const box = document.getElementById("log-box");
+        const now = new Date().toLocaleTimeString();
+        box.innerHTML += `<div>[${now}] ${msg}</div>`;
+        box.scrollTop = box.scrollHeight;
+      }
+
+      function getTodayStr() {
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, "0");
+        const dd = String(now.getDate()).padStart(2, "0");
+        return `${yyyy}${mm}${dd}`;
+      }
+
+      // ka20005 지수(100배 정수 문자열) 파싱
+      function parseMinPoleIndexVal(rawVal) {
+        if (rawVal === undefined || rawVal === null || rawVal === "")
+          return NaN;
+        return Math.abs(parseFloat(rawVal)) / 100;
+      }
+
+      // ka20001 현재가/전일대비 파싱 (소수점 포함 문자열 또는 100배 값 자동 판별)
+      function parseSectPriceVal(rawVal) {
+        if (rawVal === undefined || rawVal === null || rawVal === "")
+          return NaN;
+        const cleaned = String(rawVal).replace(/,/g, "").trim();
+        const num = Math.abs(parseFloat(cleaned));
+        if (!Number.isFinite(num)) return NaN;
+        // 소수점이 없는 큰 정수(예: 379235)인 경우 100으로 나눔
+        if (!cleaned.includes(".") && num >= 100000) {
+          return num / 100;
+        }
+        return num;
+      }
+
+      function applyPredPreSign(absVal, sig) {
+        if (!Number.isFinite(absVal)) return 0;
+        if (sig === "4" || sig === "5") return -absVal;
+        if (sig === "3") return 0;
+        return absVal; // 1: 상한가, 2: 상승
+      }
+
+      function formatTimeLabel(cntrTm) {
+        const s = String(cntrTm || "").trim();
+        if (s.length >= 12) {
+          return `${s.slice(8, 10)}:${s.slice(10, 12)}`;
+        }
+        if (s.length >= 4) {
+          return `${s.slice(0, 2)}:${s.slice(2, 4)}`;
+        }
+        return s;
+      }
+
+      // ==========================================
+      // 2. 오디오 초기화 및 재생
+      // ==========================================
+      function initAudio() {
+        for (const [key, filename] of Object.entries(AUDIO_FILES)) {
+          const audio = new Audio(encodeURI(filename));
+          audio.preload = "auto";
+          audioObjects[key] = audio;
+        }
+      }
+
+      function unlockAudioForMobile() {
+        Object.values(audioObjects).forEach((audio) => {
+          audio.muted = true;
+          audio
+            .play()
+            .then(() => {
+              audio.pause();
+              audio.currentTime = 0;
+              audio.muted = false;
+            })
+            .catch(() => {});
+        });
+      }
+
+      function playAlert(alertId, audioKey, message) {
+        if (triggeredAlerts.has(alertId)) return;
+        triggeredAlerts.add(alertId);
+
+        const banner = document.getElementById("alert-banner");
+        banner.innerText = `🚨 ${message}`;
+        banner.style.display = "block";
+
+        addLog(`🚨 [알람발동] ${message}`);
+        const audio = audioObjects[audioKey];
+        if (audio) {
+          audio.currentTime = 0;
+          audio
+            .play()
+            .catch((err) => addLog(`오디오 재생 오류: ${err.message}`));
+        }
+      }
+
+      function testAudio() {
+        initAudio();
+        unlockAudioForMobile();
+        const sample = audioObjects["kospi_side_sell"];
+        sample
+          .play()
+          .then(() => {
+            addLog("테스트 음원 재생 성공");
+          })
+          .catch((e) => {
+            addLog(`음원 재생 실패: ${e.message}`);
+          });
+      }
+
+      // ==========================================
+      // 3. 캔들차트 렌더러 (OHLC + 전일종가선 + X/Y축)
+      // ==========================================
+      function drawCandlestickChart(code, candles, prevClose) {
+        const canvas = document.getElementById(`chart-${code}`);
+        if (!canvas) return;
+
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        const width = Math.max(
+          260,
+          rect.width || canvas.parentElement.clientWidth - 30,
+        );
+        const height = 240;
+
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+
+        const ctx = canvas.getContext("2d");
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, width, height);
+
+        const padLeft = 8;
+        const padRight = 58;
+        const padTop = 12;
+        const padBottom = 26;
+
+        const plotWidth = width - padLeft - padRight;
+        const plotHeight = height - padTop - padBottom;
+
+        if (!candles || candles.length === 0) {
+          ctx.fillStyle = "#777";
+          ctx.font = "12px monospace";
+          ctx.fillText("데이터 대기 중...", padLeft + 10, padTop + 24);
+          return;
+        }
+
+        const list = candles.slice(-MAX_VISIBLE_CANDLES);
+
+        let minPrice = Infinity;
+        let maxPrice = -Infinity;
+        list.forEach((c) => {
+          if (Number.isFinite(c.low) && c.low < minPrice) minPrice = c.low;
+          if (Number.isFinite(c.high) && c.high > maxPrice) maxPrice = c.high;
+        });
+        if (Number.isFinite(prevClose)) {
+          minPrice = Math.min(minPrice, prevClose);
+          maxPrice = Math.max(maxPrice, prevClose);
+        }
+
+        if (!Number.isFinite(minPrice) || !Number.isFinite(maxPrice)) return;
+        if (maxPrice === minPrice) {
+          maxPrice += 1;
+          minPrice -= 1;
+        }
+
+        const margin = (maxPrice - minPrice) * 0.08;
+        const yMin = minPrice - margin;
+        const yMax = maxPrice + margin;
+
+        const priceToY = (price) => {
+          return padTop + ((yMax - price) / (yMax - yMin)) * plotHeight;
+        };
+
+        ctx.font = "10px monospace";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        const yTicks = 4;
+        for (let i = 0; i <= yTicks; i++) {
+          const ratio = i / yTicks;
+          const pVal = yMax - ratio * (yMax - yMin);
+          const yPos = padTop + ratio * plotHeight;
+
+          ctx.strokeStyle = "#262626";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(padLeft, yPos);
+          ctx.lineTo(padLeft + plotWidth, yPos);
+          ctx.stroke();
+
+          ctx.fillStyle = "#999";
+          ctx.fillText(pVal.toFixed(1), padLeft + plotWidth + 5, yPos);
+        }
+
+        if (Number.isFinite(prevClose)) {
+          const yPrev = priceToY(prevClose);
+          ctx.save();
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = "#888";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(padLeft, yPrev);
+          ctx.lineTo(padLeft + plotWidth, yPrev);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const stepX = plotWidth / list.length;
+        const candleWidth = Math.max(2, Math.min(10, stepX * 0.65));
+
+        list.forEach((c, idx) => {
+          const centerX = padLeft + (idx + 0.5) * stepX;
+          const yHigh = priceToY(c.high);
+          const yLow = priceToY(c.low);
+          const yOpen = priceToY(c.open);
+          const yClose = priceToY(c.close);
+
+          const isBull = c.close >= c.open;
+          const color = isBull ? "#ff5252" : "#448aff";
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(centerX, yHigh);
+          ctx.lineTo(centerX, yLow);
+          ctx.stroke();
+
+          const bodyTop = Math.min(yOpen, yClose);
+          const bodyHeight = Math.max(1.5, Math.abs(yClose - yOpen));
+          ctx.fillStyle = color;
+          ctx.fillRect(
+            centerX - candleWidth / 2,
+            bodyTop,
+            candleWidth,
+            bodyHeight,
+          );
+        });
+
+        ctx.fillStyle = "#aaa";
+        ctx.font = "10px monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        const labelStep = Math.max(1, Math.ceil(list.length / 6));
+        for (let i = 0; i < list.length; i += labelStep) {
+          const centerX = padLeft + (i + 0.5) * stepX;
+          ctx.fillText(list[i].timeLabel, centerX, padTop + plotHeight + 6);
+        }
+        const lastIdx = list.length - 1;
+        const lastX = padLeft + (lastIdx + 0.5) * stepX;
+        const prevLabeledX =
+          padLeft + (Math.floor(lastIdx / labelStep) * labelStep + 0.5) * stepX;
+        if (lastIdx % labelStep !== 0 && Math.abs(lastX - prevLabeledX) > 34) {
+          ctx.fillText(list[lastIdx].timeLabel, lastX, padTop + plotHeight + 6);
+        }
+      }
+
+      function initCharts() {
+        candleDataStore = {};
+        prevCloseStore = {};
+        TARGETS.forEach((t) => {
+          candleDataStore[t.code] = [];
+          prevCloseStore[t.code] = NaN;
+          drawCandlestickChart(t.code, [], NaN);
+        });
+      }
+
+      window.addEventListener("resize", () => {
+        TARGETS.forEach((t) => {
+          drawCandlestickChart(
+            t.code,
+            candleDataStore[t.code] || [],
+            prevCloseStore[t.code],
+          );
+        });
+      });
+
+      // ==========================================
+      // 4. 접근토큰 발급 (fn_au10001)
+      // ==========================================
+      async function fn_au10001(data) {
+        const url = HOST + "/oauth2/token";
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json;charset=UTF-8" },
+          body: JSON.stringify(data),
+        });
+        return await response.json();
+      }
+
+      async function issueAllTokens() {
+        const promises = API_CREDENTIALS.map(async (cred, idx) => {
+          try {
+            const body = await fn_au10001({
+              grant_type: "client_credentials",
+              appkey: cred.appkey,
+              secretkey: cred.secretkey,
+            });
+            const token = body.token || body.access_token || null;
+            if (token) {
+              addLog(`✅ ${idx + 1}번 토큰 발급 완료`);
+              return token;
+            }
+            addLog(`❌ ${idx + 1}번 토큰 실패: ${JSON.stringify(body)}`);
+            return null;
+          } catch (err) {
+            addLog(`❌ ${idx + 1}번 토큰 요청 실패: ${err.message}`);
+            return null;
+          }
+        });
+        return await Promise.all(promises);
+      }
+
+      // ==========================================
+      // 5. 업종현재가 조회 및 전일종가 산출 (fn_ka20001)
+      // ==========================================
+      async function fn_ka20001(token, data, cont_yn = "N", next_key = "") {
+        const url = HOST + "/api/dostk/sect";
+        const headers = {
+          "Content-Type": "application/json;charset=UTF-8",
+          authorization: `Bearer ${token}`,
+          "cont-yn": cont_yn,
+          "next-key": next_key,
+          "api-id": "ka20001",
+        };
+        const response = await fetch(url, {
+          method: "POST",
+          headers: headers,
+          body: JSON.stringify(data),
+        });
+        return await response.json();
+      }
+
+      async function fetchPrevClosesFromKa20001() {
+        const tasks = TARGETS.map(async (t) => {
+          const token = tokens[t.keyIdx];
+          if (!token) return;
+          try {
+            const body = await fn_ka20001(token, {
+              mrkt_tp: t.mrktTp,
+              inds_cd: t.code,
+            });
+
+            // 현재가는 음수가 될 수 없으므로 절대값 사용
+            const absCurPrc = parseSectPriceVal(body && body.cur_prc);
+            const absPredPre = parseSectPriceVal(body && body.pred_pre);
+            const sig = String((body && body.pred_pre_sig) || "");
+
+            // pred_pre 문자열에 부호가 이미 있으면 반영하되 sig 기준으로 정리
+            let predPre = applyPredPreSign(absPredPre, sig);
+            if (
+              !sig &&
+              body &&
+              typeof body.pred_pre === "string" &&
+              body.pred_pre.trim().startsWith("-")
+            ) {
+              predPre = -absPredPre;
+            }
+
+            if (Number.isFinite(absCurPrc) && absCurPrc > 0) {
+              // 전일종가 = 현재가 - 전일대비
+              const prevClose = absCurPrc - predPre;
+              prevCloseStore[t.code] = prevClose;
+              addLog(
+                `📌 [${t.code}] 현재가=${absCurPrc.toFixed(2)}, 대비=${predPre >= 0 ? "+" : ""}${predPre.toFixed(2)} -> 전일종가=${prevClose.toFixed(2)}`,
+              );
+            } else {
+              addLog(`⚠️ [${t.code}] ka20001 현재가 파싱 불가`);
+            }
+          } catch (err) {
+            addLog(`❌ [ka20001:${t.code}] 조회 실패: ${err.message}`);
+          }
+        });
+        await Promise.all(tasks);
+      }
+
+      // ==========================================
+      // 6. 업종분봉조회 (fn_ka20005 + 연속조회)
+      // ==========================================
+      function extractContinuation(response, body) {
+        const hdrCont = (response.headers.get("cont-yn") || "").trim();
+        const hdrNext = (response.headers.get("next-key") || "").trim();
+        const bodyCont = String(
+          (body && (body["cont-yn"] ?? body.cont_yn)) || "",
+        ).trim();
+        const bodyNext = String(
+          (body && (body["next-key"] ?? body.next_key)) || "",
+        ).trim();
+
+        return {
+          contYn: hdrCont || bodyCont,
+          nextKey: hdrNext || bodyNext,
+        };
+      }
+
+      async function requestKa20005Page(
+        token,
+        data,
+        cont_yn = "N",
+        next_key = "",
+      ) {
+        const url = HOST + "/api/dostk/chart";
+        const headers = {
+          "Content-Type": "application/json;charset=UTF-8",
+          authorization: `Bearer ${token}`,
+          "cont-yn": cont_yn,
+          "next-key": next_key,
+          "api-id": "ka20005",
+        };
+        const response = await fetch(url, {
+          method: "POST",
+          headers: headers,
+          body: JSON.stringify(data),
+        });
+        const body = await response.json();
+        const cont = extractContinuation(response, body);
+        return {
+          contYn: cont.contYn,
+          nextKey: cont.nextKey,
+          body: body,
+        };
+      }
+
+      async function fetchKa20005WithContinuation(token, inds_cd, base_dt) {
+        const params = {
+          inds_cd: inds_cd,
+          tic_scope: "5",
+          base_dt: base_dt,
+        };
+
+        let allItems = [];
+        let pageCount = 0;
+
+        let { contYn, nextKey, body } = await requestKa20005Page(
+          token,
+          params,
+          "N",
+          "",
+        );
+        if (Array.isArray(body && body.inds_min_pole_qry)) {
+          allItems.push(...body.inds_min_pole_qry);
+        }
+
+        while (contYn === "Y" && nextKey && pageCount < MAX_CONT_PAGES) {
+          await sleep(CONT_DELAY_MS);
+          pageCount += 1;
+          addLog(
+            `[${inds_cd}] 연속조회 ${pageCount}/${MAX_CONT_PAGES}차 요청...`,
+          );
+
+          const nextRes = await requestKa20005Page(token, params, "Y", nextKey);
+          if (Array.isArray(nextRes.body && nextRes.body.inds_min_pole_qry)) {
+            allItems.push(...nextRes.body.inds_min_pole_qry);
+          }
+          contYn = nextRes.contYn;
+          nextKey = nextRes.nextKey;
+        }
+
+        return allItems;
+      }
+
+      function checkAlertCondition(inds_cd, rate) {
+        const absRate = Math.abs(rate);
+        const isBuy = rate > 0;
+
+        if (inds_cd === "001" && absRate >= 8) {
+          const level =
+            absRate >= 20
+              ? "3단계(20%)"
+              : absRate >= 15
+                ? "2단계(15%)"
+                : "1단계(8%)";
+          const audioKey = isBuy ? "kospi_cb_buy" : "kospi_cb_sell";
+          playAlert(
+            `${audioKey}_${level}`,
+            `코스피 ${isBuy ? "매수" : "매도"}서킷브레이커 ${level} 발생 (${rate.toFixed(2)}%)`,
+          );
+        } else if (inds_cd === "101" && absRate >= 8) {
+          const level =
+            absRate >= 20
+              ? "3단계(20%)"
+              : absRate >= 15
+                ? "2단계(15%)"
+                : "1단계(8%)";
+          const audioKey = isBuy ? "kosdaq_cb_buy" : "kosdaq_cb_sell";
+          playAlert(
+            `${audioKey}_${level}`,
+            `코스닥 ${isBuy ? "매수" : "매도"}서킷브레이커 ${level} 발생 (${rate.toFixed(2)}%)`,
+          );
+        } else if (inds_cd === "207" && absRate >= 5) {
+          const audioKey = isBuy ? "kospi_side_buy" : "kospi_side_sell";
+          playAlert(
+            audioKey,
+            `코스피 ${isBuy ? "매수" : "매도"}사이드카 발생 (${rate.toFixed(2)}%)`,
+          );
+        } else if (inds_cd === "160" && absRate >= 6) {
+          const audioKey = isBuy ? "kosdaq_side_buy" : "kosdaq_side_sell";
+          playAlert(
+            audioKey,
+            `코스닥 ${isBuy ? "매수" : "매도"}사이드카 발생 (${rate.toFixed(2)}%)`,
+          );
+        }
+      }
+
+      function processKa20005(inds_cd, rawItems) {
+        if (!Array.isArray(rawItems) || rawItems.length === 0) return;
+
+        const dedupMap = new Map();
+        rawItems.forEach((item) => {
+          if (item && item.cntr_tm) {
+            dedupMap.set(String(item.cntr_tm), item);
+          }
+        });
+
+        const orderedRaw = Array.from(dedupMap.values()).sort((a, b) =>
+          String(a.cntr_tm).localeCompare(String(b.cntr_tm)),
+        );
+        if (orderedRaw.length === 0) return;
+
+        const candles = orderedRaw
+          .map((item) => {
+            const close = parseMinPoleIndexVal(item.cur_prc);
+            const openRaw = parseMinPoleIndexVal(item.open_pric);
+            const highRaw = parseMinPoleIndexVal(item.high_pric);
+            const lowRaw = parseMinPoleIndexVal(item.low_pric);
+
+            const open = Number.isFinite(openRaw) ? openRaw : close;
+            const high = Number.isFinite(highRaw)
+              ? Math.max(highRaw, open, close)
+              : Math.max(open, close);
+            const low = Number.isFinite(lowRaw)
+              ? Math.min(lowRaw, open, close)
+              : Math.min(open, close);
+
+            return {
+              cntrTm: String(item.cntr_tm),
+              timeLabel: formatTimeLabel(item.cntr_tm),
+              open,
+              high,
+              low,
+              close,
+              raw: item,
+            };
+          })
+          .filter((c) => Number.isFinite(c.close));
+
+        if (candles.length === 0) return;
+
+        candleDataStore[inds_cd] = candles;
+
+        const latestCandle = candles[candles.length - 1];
+        const latestRaw = latestCandle.raw;
+        const curPrc = latestCandle.close;
+
+        // ka20001에서 구한 전일종가를 우선 사용, 없을 때만 분봉 기준 역산
+        let prevClose = prevCloseStore[inds_cd];
+        if (!Number.isFinite(prevClose) || prevClose <= 0) {
+          const predPre = applyPredPreSign(
+            parseMinPoleIndexVal(latestRaw.pred_pre),
+            String(latestRaw.pred_pre_sig || ""),
+          );
+          prevClose = curPrc - predPre;
+        }
+
+        const diffFromPrev = curPrc - prevClose;
+        const changeRate =
+          Number.isFinite(prevClose) && prevClose !== 0
+            ? (diffFromPrev / prevClose) * 100
+            : 0;
+
+        const statEl = document.getElementById(`stat-${inds_cd}`);
+        if (statEl) {
+          const sign = changeRate > 0 ? "+" : "";
+          statEl.innerText = `${curPrc.toFixed(2)} (${sign}${changeRate.toFixed(2)}%)`;
+          statEl.className =
+            "index-price " +
+            (changeRate > 0 ? "up" : changeRate < 0 ? "down" : "flat");
+        }
+
+        const ohlcEl = document.getElementById(`ohlc-${inds_cd}`);
+        if (ohlcEl) {
+          ohlcEl.innerText = `시 ${latestCandle.open.toFixed(2)} / 고 ${latestCandle.high.toFixed(2)} / 저 ${latestCandle.low.toFixed(2)} / 종 ${latestCandle.close.toFixed(2)}`;
+        }
+
+        addLog(
+          `[${inds_cd}] 종가=${curPrc.toFixed(2)}, 전일종가=${prevClose.toFixed(2)}, 등락률=${changeRate >= 0 ? "+" : ""}${changeRate.toFixed(2)}%`,
+        );
+
+        drawCandlestickChart(inds_cd, candles, prevClose);
+        checkAlertCondition(inds_cd, changeRate);
+      }
+
+      async function pollKa20005() {
+        if (isFetching20005) return;
+        isFetching20005 = true;
+        try {
+          const today = getTodayStr();
+          const tasks = TARGETS.map(async (t) => {
+            const token = tokens[t.keyIdx];
+            if (!token) return;
+            try {
+              const items = await fetchKa20005WithContinuation(
+                token,
+                t.code,
+                today,
+              );
+              processKa20005(t.code, items);
+            } catch (err) {
+              addLog(`❌ [ka20005:${t.code}] 조회 실패: ${err.message}`);
+            }
+          });
+          await Promise.all(tasks);
+        } finally {
+          isFetching20005 = false;
+        }
+      }
+
+      // ==========================================
+      // 7. ka10060 반복 실행
+      // ==========================================
+      async function fn_ka10060(token, data, cont_yn = "N", next_key = "") {
+        const url = HOST + "/api/dostk/chart";
+        const headers = {
+          "Content-Type": "application/json;charset=UTF-8",
+          authorization: `Bearer ${token}`,
+          "cont-yn": cont_yn,
+          "next-key": next_key,
+          "api-id": "ka10060",
+        };
+        const response = await fetch(url, {
+          method: "POST",
+          headers: headers,
+          body: JSON.stringify(data),
+        });
+        return await response.json();
+      }
+
+      async function pollKa10060() {
+        if (isFetching10060) return;
+        isFetching10060 = true;
+        try {
+          const token = tokens.find((t) => Boolean(t));
+          if (!token) return;
+
+          const params = {
+            stk_cd: "005930",
+            dt: getTodayStr(),
+          };
+
+          const res = await fn_ka10060(token, params);
+          console.log("[ka10060]", res);
+          addLog("[ka10060] 주기 조회 완료");
+        } catch (err) {
+          addLog(`❌ [ka10060] 요청 실패: ${err.message}`);
+        } finally {
+          isFetching10060 = false;
+        }
+      }
+
+      function startKa10060Loop() {
+        stopKa10060Loop();
+        pollKa10060();
+        ka10060TimerId = setInterval(pollKa10060, POLLING_INTERVAL_MS);
+      }
+
+      function stopKa10060Loop() {
+        if (ka10060TimerId) {
+          clearInterval(ka10060TimerId);
+          ka10060TimerId = null;
+        }
+      }
+
+      // ==========================================
+      // 8. 전체 시작 및 중지
+      // ==========================================
+      async function startMonitoring() {
+        initAudio();
+        unlockAudioForMobile();
+        initCharts();
+
+        document.getElementById("btn-start").style.display = "none";
+        document.getElementById("btn-stop").style.display = "block";
+        addLog("4개 키 접근토큰 발급 시작...");
+
+        tokens = await issueAllTokens();
+
+        // 1단계: ka20001로 전일종가 산출
+        addLog("ka20001 전일종가 조회 중...");
+        await fetchPrevClosesFromKa20001();
+
+        // 2단계: ka20005 분봉 차트 및 등락률 모니터링 시작
+        await pollKa20005();
+        if (ka20005TimerId) clearInterval(ka20005TimerId);
+        ka20005TimerId = setInterval(pollKa20005, POLLING_INTERVAL_MS);
+
+        // 3단계: ka10060 반복 조회 시작
+        startKa10060Loop();
+      }
+
+      function stopMonitoring() {
+        if (ka20005TimerId) {
+          clearInterval(ka20005TimerId);
+          ka20005TimerId = null;
+        }
+        stopKa10060Loop();
+
+        document.getElementById("btn-start").style.display = "block";
+        document.getElementById("btn-stop").style.display = "none";
+        addLog("모니터링이 중지되었습니다.");
+      }
+    </script>
+  </body>
+</html>
